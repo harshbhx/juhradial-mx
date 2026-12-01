@@ -65,6 +65,51 @@ def _is_host_spawn(args):
     return bool(args) and Path(args[0]).name == "flatpak-spawn" and "--host" in args[1:]
 
 
+# flatpak-spawn --host drops the graphical session. Spectacle then aborts
+# before it can open. These are the only variables copied back in.
+HOST_SESSION_KEYS = (
+    "WAYLAND_DISPLAY",
+    "DISPLAY",
+    "XDG_CURRENT_DESKTOP",
+    "XDG_SESSION_TYPE",
+    "XDG_SESSION_DESKTOP",
+    "QT_QPA_PLATFORM",
+    "GDK_BACKEND",
+)
+
+
+def host_session_env_args():
+    """Read the user session display from systemd, not from this sandbox."""
+    try:
+        result = subprocess.run(
+            ["flatpak-spawn", "--host", "systemctl", "--user", "show-environment"],
+            capture_output=True, text=True, timeout=3, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if result.returncode != 0:
+        return []
+    found = {}
+    for line in result.stdout.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key in HOST_SESSION_KEYS and value:
+            found[key] = value
+    return [f"--env={key}={found[key]}" for key in HOST_SESSION_KEYS if key in found]
+
+
+def apply_host_session(argv):
+    """Give a host command the session display flatpak-spawn removed."""
+    if not _is_host_spawn(argv):
+        return list(argv)
+    if any(arg.startswith("--env=WAYLAND_DISPLAY=") or arg.startswith("--env=DISPLAY=") for arg in argv):
+        return list(argv)
+    extra = host_session_env_args()
+    if not extra:
+        return list(argv)
+    host_index = argv.index("--host")
+    return [*argv[:host_index + 1], *extra, *argv[host_index + 1:]]
+
+
 def plan(command, shell=False):
     args = shlex.split(command)
     if not args:
@@ -245,12 +290,12 @@ def notify_error(message):
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv == ["--emoji"]:
-        planned = plan_emoji()
+        planned = apply_host_session(plan_emoji())
         os.execvp(planned[0], planned)
     if len(argv) != 2 or argv[0] not in ("--exec", "--shell"):
         raise ValueError("Expected --exec COMMAND or --shell COMMAND")
     require_host_access(argv[1])
-    planned = plan(argv[1], shell=argv[0] == "--shell")
+    planned = apply_host_session(plan(argv[1], shell=argv[0] == "--shell"))
     os.execvp(planned[0], planned)
 
 

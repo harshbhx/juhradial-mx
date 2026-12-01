@@ -59,6 +59,8 @@ The only host programs that need it are the original screenshot tool (usually Sp
 
 Flatpak reads permissions when the application starts. Restart it after either command. The commands are documented here so the application does not have to display them.
 
+`flatpak-spawn --host` does not keep `WAYLAND_DISPLAY` or `DISPLAY`. Host GUI programs, including the configured screenshot tool, are started with those variables from the user session. Without them Spectacle aborts before it can open.
+
 Grant access only if you accept that loss of isolation:
 
 ```bash

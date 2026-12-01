@@ -86,6 +86,33 @@ class CommandsTest(unittest.TestCase):
             ["ydotool", "key", "113:1", "113:0"],
         )
 
+    def test_host_gui_receives_the_session_display(self):
+        with patch.object(commands, "host_session_env_args", return_value=[
+            "--env=WAYLAND_DISPLAY=wayland-1",
+            "--env=DISPLAY=:0",
+        ]):
+            argv = commands.apply_host_session(["flatpak-spawn", "--host", "spectacle"])
+            again = commands.apply_host_session(argv)
+        self.assertEqual(argv, [
+            "flatpak-spawn", "--host",
+            "--env=WAYLAND_DISPLAY=wayland-1",
+            "--env=DISPLAY=:0",
+            "spectacle",
+        ])
+        self.assertEqual(again, argv)
+        self.assertEqual(commands.apply_host_session(["sh", "-c", "true"]), ["sh", "-c", "true"])
+
+    def test_host_session_env_keeps_display_variables_only(self):
+        sample = "WAYLAND_DISPLAY=wayland-1\nDISPLAY=:0\nXDG_CURRENT_DESKTOP=KDE\nSECRET=token\n"
+        completed = subprocess.CompletedProcess([], 0, stdout=sample, stderr="")
+        with patch.object(commands.subprocess, "run", return_value=completed):
+            args = commands.host_session_env_args()
+        self.assertEqual(args, [
+            "--env=WAYLAND_DISPLAY=wayland-1",
+            "--env=DISPLAY=:0",
+            "--env=XDG_CURRENT_DESKTOP=KDE",
+        ])
+
     def test_host_denial_notification_has_a_docs_button(self):
         request = commands.notification_request(commands.HOST_DENIED)
         self.assertEqual(
