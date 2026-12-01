@@ -31,13 +31,17 @@ VOLUME_KEYS = {
     "pactl set-sink-mute @DEFAULT_SINK@ toggle": 113,
 }
 FILES_COMMANDS = (["dolphin"], ["nautilus"], ["cosmic-files"], ["xdg-open", "~"])
+HOST_DOCS_URL = (
+    "https://github.com/zany130/juhradial-mx/blob/integration/all-packages/"
+    "packaging/FLATPAK.md#optional-host-commands-not-recommended"
+)
+HOST_DOCS_ACTION = "host-commands"
+HOST_DOCS_LABEL = "Host commands and security"
 HOST_DENIED = (
-    "This saved host application cannot run because Flatpak host execution is disabled or unavailable. "
-    "The action is unchanged. Enabling host execution is optional and not recommended: "
-    "org.freedesktop.Flatpak allows arbitrary user-level commands and weakens the sandbox. "
-    "Restart the Flatpak after changing it. "
-    "Grant: flatpak override --user --talk-name=org.freedesktop.Flatpak org.juhlabs.JuhRadialMX. "
-    "Revoke: flatpak override --user --no-talk-name=org.freedesktop.Flatpak org.juhlabs.JuhRadialMX."
+    "This action cannot run because Flatpak host execution is disabled or unavailable. "
+    "The saved action is unchanged. Enabling it is optional and not recommended: "
+    "org.freedesktop.Flatpak lets this application run arbitrary commands as your user "
+    "and weakens the sandbox. Host commands and security explains why it is off."
 )
 
 
@@ -95,10 +99,7 @@ def plan(command, shell=False):
 def plan_emoji():
     if host_execution_available():
         return ["flatpak-spawn", "--host", "sh", "-c", EMOJI_HOST]
-    raise ValueError(
-        "The desktop emoji application needs Flatpak host execution, which is disabled. "
-        + HOST_DENIED
-    )
+    raise ValueError(HOST_DENIED)
 
 
 def require_host_access(command):
@@ -111,24 +112,134 @@ def require_host_access(command):
     raise ValueError(HOST_DENIED)
 
 
-def notify_error(message):
-    """Tell the user why a saved action did not run."""
-    print("Desktop action failed: " + message, file=sys.stderr)
+def offers_host_docs(message):
+    return message == HOST_DENIED or message.endswith(HOST_DENIED)
+
+
+def notification_request(message):
+    """Desktop notification for a failed action. Host denial adds a docs button."""
+    docs = offers_host_docs(message)
+    body = html.escape(message)
+    if docs:
+        body += '<br/><a href="%s">%s</a>' % (
+            html.escape(HOST_DOCS_URL, quote=True), html.escape(HOST_DOCS_LABEL))
+    return {
+        "summary": "Application action could not run",
+        "body": body,
+        "actions": [HOST_DOCS_ACTION, HOST_DOCS_LABEL] if docs else [],
+        "url": HOST_DOCS_URL if docs else "",
+        "timeout": 30000 if docs else -1,
+    }
+
+
+def open_host_docs(url):
+    try:
+        from gi.repository import Gio
+        Gio.AppInfo.launch_default_for_uri(url, None)
+        return
+    except Exception as error:
+        print("Could not open host-command documentation: " + str(error), file=sys.stderr)
+    subprocess.run(["xdg-open", url], check=False, timeout=5)
+
+
+def _notification_variant(request, glib):
+    return glib.Variant("(susssasa{sv}i)", (
+        "JuhRadial MX", 0, "org.juhlabs.JuhRadialMX",
+        request["summary"], request["body"], request["actions"],
+        {"desktop-entry": glib.Variant("s", "org.juhlabs.JuhRadialMX")},
+        request["timeout"],
+    ))
+
+
+def _variant_payload(params):
+    for arg in reversed(params):
+        unpack = getattr(arg, "unpack", None)
+        if unpack is not None:
+            return unpack()
+    return ()
+
+
+def _wait_for_docs_action(bus, glib, note_id, url, timeout_ms):
+    """Stay on the bus until the button is used or the notification closes."""
+    from gi.repository import Gio
+    loop = glib.MainLoop()
+
+    def finish():
+        if loop.is_running():
+            loop.quit()
+        return False
+
+    def on_action(*params):
+        nid, key = _variant_payload(params)
+        if nid != note_id:
+            return
+        if key == HOST_DOCS_ACTION:
+            open_host_docs(url)
+        finish()
+
+    def on_closed(*params):
+        nid, _reason = _variant_payload(params)
+        if nid == note_id:
+            finish()
+
+    bus.signal_subscribe(
+        None, "org.freedesktop.Notifications", "ActionInvoked",
+        "/org/freedesktop/Notifications", None, Gio.DBusSignalFlags.NONE, on_action)
+    bus.signal_subscribe(
+        None, "org.freedesktop.Notifications", "NotificationClosed",
+        "/org/freedesktop/Notifications", None, Gio.DBusSignalFlags.NONE, on_closed)
+    wait_ms = timeout_ms if timeout_ms and timeout_ms > 0 else 30000
+    glib.timeout_add(wait_ms + 2000, finish)
+    loop.run()
+
+
+def _notify_gio(request):
     try:
         from gi.repository import Gio, GLib
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        bus.call_sync(
+        result = bus.call_sync(
             "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
             "org.freedesktop.Notifications", "Notify",
-            GLib.Variant("(susssasa{sv}i)", (
-                "JuhRadial MX", 0, "org.juhlabs.JuhRadialMX",
-                "Application action could not run", html.escape(message), [],
-                {"desktop-entry": GLib.Variant("s", "org.juhlabs.JuhRadialMX")}, -1)),
+            _notification_variant(request, GLib),
             GLib.VariantType.new("(u)"),
             Gio.DBusCallFlags.NONE, 3000, None)
     except Exception as error:
         print("Could not display action notification: " + str(error), file=sys.stderr)
-        subprocess.run(["notify-send", "JuhRadial MX", message], check=False, timeout=3)
+        return False
+    if request["url"]:
+        _wait_for_docs_action(bus, GLib, int(result.unpack()[0]), request["url"], request["timeout"])
+    return True
+
+
+def _notify_send(request):
+    argv = ["notify-send", "--app-name=JuhRadial MX", "--icon=org.juhlabs.JuhRadialMX"]
+    if request["url"]:
+        argv += [
+            "--wait", "--expire-time", "30000",
+            "--action", f"{HOST_DOCS_ACTION}={HOST_DOCS_LABEL}",
+        ]
+    argv += [request["summary"], request["body"]]
+    try:
+        result = subprocess.run(
+            argv, capture_output=True, text=True,
+            timeout=40 if request["url"] else 3, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print("Could not display action notification: " + str(error), file=sys.stderr)
+        return
+    if request["url"] and HOST_DOCS_ACTION in (result.stdout or ""):
+        open_host_docs(request["url"])
+
+
+def notify_error(message):
+    """Tell the user why a saved action did not run."""
+    print("Desktop action failed: " + message, file=sys.stderr)
+    request = notification_request(message)
+    if request["url"]:
+        print("Host commands and security: " + request["url"], file=sys.stderr)
+    if _notify_gio(request):
+        return
+    _notify_send(request)
 
 
 def main(argv=None):

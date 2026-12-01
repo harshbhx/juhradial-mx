@@ -39,6 +39,7 @@ class CommandsTest(unittest.TestCase):
                 commands.plan("spectacle")
         self.assertIn("disabled or unavailable", str(caught.exception))
         self.assertIn("weakens the sandbox", str(caught.exception))
+        self.assertNotIn("flatpak override", str(caught.exception))
         with patch.object(commands, "host_execution_available", return_value=True):
             self.assertEqual(commands.plan("spectacle --region"),
                              ["flatpak-spawn", "--host", "spectacle", "--region"])
@@ -84,6 +85,21 @@ class CommandsTest(unittest.TestCase):
             commands.plan("pactl set-sink-mute @DEFAULT_SINK@ toggle"),
             ["ydotool", "key", "113:1", "113:0"],
         )
+
+    def test_host_denial_notification_has_a_docs_button(self):
+        request = commands.notification_request(commands.HOST_DENIED)
+        self.assertEqual(
+            request["actions"],
+            [commands.HOST_DOCS_ACTION, commands.HOST_DOCS_LABEL],
+        )
+        self.assertEqual(request["url"], commands.HOST_DOCS_URL)
+        self.assertIn("optional-host-commands-not-recommended", request["url"])
+        self.assertIn(f'<a href="{commands.HOST_DOCS_URL}">', request["body"])
+        self.assertEqual(request["timeout"], 30000)
+        self.assertNotIn("flatpak override", request["body"])
+        plain = commands.notification_request("The program could not start")
+        self.assertEqual(plain["actions"], [])
+        self.assertEqual(plain["url"], "")
 
     def test_emoji_uses_host_only_when_permitted(self):
         with patch.object(commands, "host_execution_available", return_value=False):

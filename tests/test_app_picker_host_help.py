@@ -26,5 +26,8 @@ class AppPickerHostHelpTest(unittest.TestCase):
         self.assertIn("## Optional host commands (not recommended)", docs)
         self.assertIn("--talk-name=org.freedesktop.Flatpak", docs)
         self.assertIn("--no-talk-name=org.freedesktop.Flatpak", docs)
+        self.assertIn("Do not enable this", docs)
+        self.assertIn("any command as your user", docs)
         self.assertIn("weakens the sandbox", docs)
+        self.assertIn("not recommended", docs)
         self.assertIn("Restart", docs)
