@@ -80,9 +80,14 @@ B.Popup {
             visible: Backend.isFlatpak && Backend.hostApplicationAccess
             width: parent.width
             wrapMode: Text.WordWrap
-            text: qsTr("Host access is enabled. It allows arbitrary user-level commands and weakens sandbox security. It is optional and not recommended.")
+            text: qsTr("Host access is enabled. This weakens sandbox security and is not recommended.")
             color: Theme.textMuted
             font.family: Theme.fontUI; font.pixelSize: Theme.fsSmall
+        }
+        PrimaryButton {
+            visible: Backend.isFlatpak && Backend.hostApplicationAccess
+            text: qsTr("Host access and security")
+            onClicked: Qt.openUrlExternally("https://github.com/zany130/juhradial-mx/blob/integration/all-packages/packaging/FLATPAK.md#optional-host-commands-not-recommended")
         }
         ListView {
             id: list
@@ -144,10 +149,15 @@ B.Popup {
                 title: Backend.isFlatpak && !Backend.hostApplicationAccess ? qsTr("Host application picking unavailable")
                       : pop._apps.length === 0 ? qsTr("No applications found") : qsTr("No match")
                 body: Backend.isFlatpak && !Backend.hostApplicationAccess
-                      ? qsTr("Host applications stay saved, but they cannot run until you explicitly grant org.freedesktop.Flatpak and restart this Flatpak. That permission allows arbitrary user-level host commands and is not recommended. Grant: flatpak override --user --talk-name=org.freedesktop.Flatpak org.juhlabs.JuhRadialMX. Revoke: flatpak override --user --no-talk-name=org.freedesktop.Flatpak org.juhlabs.JuhRadialMX. Shortcuts and links work without it. The Screenshot portal actions and Files do not need it.")
+                      ? qsTr("Granting flatpak-spawn host access enables this picker, but weakens sandbox security and is not recommended. See the instructions below, then restart the Flatpak. Shortcuts and links work without this permission.")
                       : pop._apps.length === 0
                       ? qsTr("The desktop menu database is empty or unreadable.")
                       : qsTr("Try another name, or the command it runs.")
+                PrimaryButton {
+                    visible: Backend.isFlatpak
+                    text: qsTr("Host commands and security")
+                    onClicked: Qt.openUrlExternally("https://github.com/zany130/juhradial-mx/blob/integration/all-packages/packaging/FLATPAK.md#optional-host-commands-not-recommended")
+                }
             }
         }
     }
