@@ -1,31 +1,112 @@
-"""Restricted action routing must never grant host execution."""
+"""Flatpak action routing keeps a closed sandbox unless host execution is live."""
 import importlib.util
 from pathlib import Path
+import shlex
+import subprocess
 import unittest
+from unittest.mock import patch
 
-spec=importlib.util.spec_from_file_location('commands',Path(__file__).resolve().parents[1]/'packaging/flatpak-command.py')
-commands=importlib.util.module_from_spec(spec);spec.loader.exec_module(commands)
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("commands", ROOT / "packaging/flatpak-command.py")
+commands = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(commands)
+
 
 class CommandsTest(unittest.TestCase):
- def test_command_stays_local(self):
-  self.assertEqual(commands.plan("example 'two words'"),['example','two words'])
-  self.assertEqual(commands.plan('echo one | cat',True),['sh','-c','echo one | cat'])
- def test_host_apps_explicitly_unavailable(self):
-  for command in ['kwrite','kcalc',commands.CALCULATOR_PRESET]:
-   with self.assertRaises(ValueError):commands.plan(command,True)
- def test_old_host_picker_actions_rejected(self):
-  with self.assertRaises(ValueError):commands.plan('python3 /app/share/juhradial/settings-qt/bridge/host_applications.py launch org.example.App.desktop')
- def test_screenshot_and_files_use_portals(self):
-  self.assertTrue(commands.plan('spectacle')[-1].endswith('/portal_screenshot.py'))
-  self.assertTrue(commands.plan('dolphin')[-1].endswith('/portal_open_folder.py'))
- def test_volume_uses_private_input(self):
-  self.assertEqual(commands.plan('pactl set-sink-mute @DEFAULT_SINK@ toggle'),['ydotool','key','113:1','113:0'])
- def test_lock_uses_scoped_session_interface(self):
-  self.assertIn('org.freedesktop.ScreenSaver.Lock',commands.plan('loginctl lock-session'))
- def test_manifest_never_grants_host_execution(self):
-  text=(Path(__file__).resolve().parents[1]/'packaging/org.juhlabs.JuhRadialMX.yaml').read_text()
-  self.assertNotIn('--talk-name=org.freedesktop.Flatpak',text)
-  self.assertNotIn('--socket=session-bus',text)
-  self.assertNotIn('--filesystem=host',text)
+    def test_command_stays_local(self):
+        self.assertEqual(commands.plan("example 'two words'"), ["example", "two words"])
+        self.assertEqual(commands.plan("echo one | cat", True), ["sh", "-c", "echo one | cat"])
 
-if __name__=='__main__':unittest.main()
+    def test_manifest_never_grants_host_execution(self):
+        text = (ROOT / "packaging/org.juhlabs.JuhRadialMX.yaml").read_text()
+        self.assertNotIn("--talk-name=org.freedesktop.Flatpak", text)
+        self.assertNotIn("--socket=session-bus", text)
+        self.assertNotIn("--filesystem=host", text)
+        self.assertIn("--talk-name=org.freedesktop.FileManager1", text)
+
+    def test_files_use_file_manager_and_portals_stay_inside(self):
+        with patch.object(commands, "host_execution_available", return_value=False):
+            files = commands.plan("dolphin")
+            self.assertTrue(files[-1].endswith("/portal_open_folder.py"))
+            portal = commands.plan("python3 /app/share/juhradial/portal_screenshot.py --output clipboard")
+        self.assertEqual(portal[0], "python3")
+        self.assertIn("--output", portal)
+        self.assertNotIn("flatpak-spawn", portal)
+
+    def test_native_screenshot_is_not_replaced_by_the_portal(self):
+        with patch.object(commands, "host_execution_available", return_value=False):
+            with self.assertRaises(ValueError) as caught:
+                commands.plan("spectacle")
+        self.assertIn("disabled or unavailable", str(caught.exception))
+        self.assertIn("weakens the sandbox", str(caught.exception))
+        with patch.object(commands, "host_execution_available", return_value=True):
+            self.assertEqual(commands.plan("spectacle --region"),
+                             ["flatpak-spawn", "--host", "spectacle", "--region"])
+
+    def test_host_apps_need_live_permission(self):
+        for command in ["kwrite", "kcalc", commands.CALCULATOR_PRESET]:
+            with patch.object(commands, "host_execution_available", return_value=False):
+                with self.assertRaises(ValueError):
+                    commands.plan(command, True)
+            with patch.object(commands, "host_execution_available", return_value=True):
+                argv = commands.plan(command, command != "kwrite")
+                self.assertEqual(argv[:3], ["flatpak-spawn", "--host", "sh"] if command != "kwrite"
+                                 else ["flatpak-spawn", "--host", "kwrite"])
+
+    def test_old_host_picker_actions_rejected(self):
+        with self.assertRaises(ValueError):
+            commands.plan("python3 /app/share/juhradial/settings-qt/bridge/host_applications.py launch org.example.App.desktop")
+
+    def test_saved_host_launch_is_kept_and_notified_when_revoked(self):
+        argv = ["flatpak-spawn", "--host", "gio", "launch", "/host/app name.desktop"]
+        self.assertEqual(commands.plan(shlex.join(argv)), argv)
+        with patch.object(commands, "host_execution_available", return_value=False), \
+                patch.object(commands, "notify_error") as notify, \
+                patch.object(commands.os, "execvp") as execute:
+            self.assertEqual(commands.run(["--exec", shlex.join(argv)]), 1)
+        execute.assert_not_called()
+        self.assertIn("disabled or unavailable", notify.call_args.args[0])
+        with patch.object(commands, "host_execution_available", return_value=True), \
+                patch.object(commands, "notify_error") as notify, \
+                patch.object(commands.os, "execvp") as execute:
+            self.assertEqual(commands.run(["--exec", shlex.join(argv)]), 0)
+        execute.assert_called_once_with(argv[0], argv)
+        notify.assert_not_called()
+
+    def test_sandbox_action_does_not_probe_host_access(self):
+        with patch.object(commands, "host_execution_available") as probe:
+            commands.require_host_access("playerctl play-pause")
+            self.assertIn("org.freedesktop.ScreenSaver.Lock", commands.plan("loginctl lock-session"))
+        probe.assert_not_called()
+
+    def test_volume_uses_private_input(self):
+        self.assertEqual(
+            commands.plan("pactl set-sink-mute @DEFAULT_SINK@ toggle"),
+            ["ydotool", "key", "113:1", "113:0"],
+        )
+
+    def test_emoji_uses_host_only_when_permitted(self):
+        with patch.object(commands, "host_execution_available", return_value=False):
+            with self.assertRaises(ValueError):
+                commands.plan_emoji()
+        with patch.object(commands, "host_execution_available", return_value=True):
+            self.assertEqual(commands.plan_emoji()[:3], ["flatpak-spawn", "--host", "sh"])
+
+
+class HostPickerTest(unittest.TestCase):
+    def test_probe_fails_closed_and_lists_only_after_permission(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "settings-qt"))
+        from bridge import host_applications as host
+        from bridge import host_applications_probe as probe
+        with patch.object(host.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)):
+            self.assertFalse(host.host_access_allowed())
+        with patch.object(host.subprocess, "run", side_effect=FileNotFoundError):
+            self.assertFalse(host.host_access_allowed())
+        with patch.object(probe.shutil, "which", side_effect=lambda cmd: "/usr/bin/gio" if cmd == "gio" else None):
+            rows = probe.applications([])
+        self.assertEqual(rows, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

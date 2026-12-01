@@ -40,7 +40,7 @@ B.Popup {
 
     onAboutToShow: {
         _q = ""; search.text = ""
-        if (_apps.length === 0) _apps = Backend.listApplications()
+        if (Backend.isFlatpak || _apps.length === 0) _apps = Backend.listApplications()
         list.currentIndex = 0
         search.forceActiveFocus()
     }
@@ -75,6 +75,14 @@ B.Popup {
                 Keys.onReturnPressed: pop.choose(list.currentIndex)
                 Keys.onEnterPressed: pop.choose(list.currentIndex)
             }
+        }
+        Text {
+            visible: Backend.isFlatpak && Backend.hostApplicationAccess
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: qsTr("Host access is enabled. It allows arbitrary user-level commands and weakens sandbox security. It is optional and not recommended.")
+            color: Theme.textMuted
+            font.family: Theme.fontUI; font.pixelSize: Theme.fsSmall
         }
         ListView {
             id: list
@@ -133,10 +141,10 @@ B.Popup {
                 anchors.centerIn: parent
                 width: parent.width - 40
                 visible: pop._shown.length === 0
-                title: Backend.isFlatpak ? qsTr("Host application picking unavailable")
+                title: Backend.isFlatpak && !Backend.hostApplicationAccess ? qsTr("Host application picking unavailable")
                       : pop._apps.length === 0 ? qsTr("No applications found") : qsTr("No match")
-                body: Backend.isFlatpak
-                      ? qsTr("This Flatpak cannot list or launch arbitrary host applications. Use a shortcut or a link instead.")
+                body: Backend.isFlatpak && !Backend.hostApplicationAccess
+                      ? qsTr("Host applications stay saved, but they cannot run until you explicitly grant org.freedesktop.Flatpak and restart this Flatpak. That permission allows arbitrary user-level host commands and is not recommended. Grant: flatpak override --user --talk-name=org.freedesktop.Flatpak org.juhlabs.JuhRadialMX. Revoke: flatpak override --user --no-talk-name=org.freedesktop.Flatpak org.juhlabs.JuhRadialMX. Shortcuts and links work without it. The Screenshot portal actions and Files do not need it.")
                       : pop._apps.length === 0
                       ? qsTr("The desktop menu database is empty or unreadable.")
                       : qsTr("Try another name, or the command it runs.")

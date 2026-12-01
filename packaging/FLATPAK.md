@@ -26,10 +26,12 @@ Behaviour that depends on the host compositor is unchanged: KWin scripting, GNOM
 
 There is no `flatpak-spawn` and no `org.freedesktop.Flatpak` permission, so nothing runs on the host.
 
-- Screenshots use the Screenshot portal. "Files" opens a directory chooser and hands the chosen directory to the OpenURI portal, so no home or filesystem access is granted.
+- The original Screenshot action still means the configured host tool, usually Spectacle. It is not silently replaced by the Screenshot portal. Without optional host execution it shows a notification and the saved command stays as it is. The separate portal actions (`portal_screenshot.py --output clipboard`, `save`, or `both`) run inside the sandbox once the shared desktop integration is present. Those actions do not need host execution.
+- "Files" opens a real file manager through `org.freedesktop.FileManager1.ShowFolders`, not a folder picker. The manifest allows that name. The service that answers may be a different file manager from the user's default. The sandbox does not receive home or host filesystem access.
 - Login startup uses the Background portal; only the portal's confirmed answer changes the switch. It is off by default in the Flatpak.
 - Volume actions send media keys through the bundled `ydotool`, lock uses the `org.freedesktop.ScreenSaver` D-Bus call, media controls use the bundled `playerctl`.
-- Custom commands run inside the sandbox. Host programs (for example `hyprctl`, a calculator or an editor) are not reachable; the preset actions for them show a notification that says so. Commands saved by an earlier setup need to be reassigned.
+- Custom commands run inside the sandbox unless they are a known host application or a saved host-launch command. Calculators, editors, emoji apps and screenshot tools show a notification when host execution is unavailable. Their saved configuration is kept.
+- The application picker lists host applications only after `flatpak-spawn --host true` succeeds. It does not look for an override file. Flatpak applies new permissions on the next start, so restart the Flatpak after granting or revoking access. If access is later revoked, a saved host application remains in the configuration and the next attempt shows a notification instead of failing silently.
 - The supervisor (`juhradial-mx`) accepts `--background`, `--restart-daemon`, `--restart-overlay` and `--quit`, talks to its running instance over a private socket, and refuses to start when a native JuhRadial installation owns the D-Bus name. `status`, `doctor`, `dpi`, `host`, `keypad-page` and `reload` go to `settings-qt/bridge/ctl.py`.
 
 ## Sandbox permissions
@@ -43,8 +45,33 @@ There is no `flatpak-spawn` and no `org.freedesktop.Flatpak` permission, so noth
 | `--own-name=org.kde.juhradialmx`, `--own-name=org.kde.juhradialmx.*` | the daemon's D-Bus name |
 | `--talk-name=org.kde.KWin`, `org.kde.kglobalaccel`, `org.kde.plasmashell`, `org.freedesktop.Notifications`, `org.freedesktop.UPower`, `org.kde.StatusNotifierWatcher` | cursor position and window tracking through KWin scripts, global shortcuts, notifications, battery, tray |
 | `--talk-name=org.freedesktop.ScreenSaver`, `--talk-name=org.mpris.MediaPlayer2.*` | the lock action and media controls |
+| `--talk-name=org.freedesktop.FileManager1` | the Files action opens a folder in the desktop file manager. This is not a portal and not a filesystem grant |
 
-Not requested: any `--filesystem`, `--socket=session-bus`, `--talk-name=org.freedesktop.Flatpak`, `flatpak-spawn`. KWin reads the script file the daemon writes from `$XDG_RUNTIME_DIR/app/org.juhlabs.JuhRadialMX`, which Flatpak already shares with the host at the same path; the supervisor points `TMPDIR` there.
+Not requested: any `--filesystem`, `--socket=session-bus`, `--talk-name=org.freedesktop.Flatpak`, or `flatpak-spawn`. KWin reads the script file the daemon writes from `$XDG_RUNTIME_DIR/app/org.juhlabs.JuhRadialMX`, which Flatpak already shares with the host at the same path; the supervisor points `TMPDIR` there.
+
+## Optional host commands (not recommended)
+
+`org.freedesktop.Flatpak` is not a narrow permission. Granting it lets this application run arbitrary commands as your user on the host and substantially weakens the sandbox. Leave it unset unless you specifically need host programs such as Spectacle, KCalc, a text editor, an emoji picker, or an application chosen in the picker. The three Screenshot portal actions and Files do not need it.
+
+Flatpak reads permissions when the application starts. Restart it after either command.
+
+Grant access:
+
+```bash
+flatpak override --user \
+  --talk-name=org.freedesktop.Flatpak \
+  org.juhlabs.JuhRadialMX
+```
+
+Revoke access:
+
+```bash
+flatpak override --user \
+  --no-talk-name=org.freedesktop.Flatpak \
+  org.juhlabs.JuhRadialMX
+```
+
+After revocation, saved host applications and native tool actions remain in the configuration. Trying to run one shows a notification explaining that host execution is unavailable. It does not switch the action to a portal.
 
 KWin scripting, X11 and `--device=all` are powerful permissions. This is not a strong isolation boundary, only a packaging one.
 
