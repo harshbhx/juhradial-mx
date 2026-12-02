@@ -7,10 +7,9 @@ and settings launcher.
 SPDX-License-Identifier: GPL-3.0
 """
 
-from config_paths import CONFIG_DIR, CONFIG_FILE, PROFILES_FILE
-
 import os
 import sys
+from config_paths import CONFIG_FILE, PROFILES_FILE
 import subprocess
 
 from PyQt6.QtGui import QColor, QPixmap, QPainter
@@ -518,60 +517,64 @@ ICON_NAME_MAP = {
 # CONFIG LOADING
 # =============================================================================
 
-# Interactive screenshot via org.freedesktop.portal.Screenshot. Desktop-agnostic
-# and the only reliable path on GNOME 42+, where the private Shell screenshot API
-# is not exposed to third-party callers. The portal Screenshot call is async: it
-# returns a Request handle and the result arrives on that Request's Response
-# signal, and xdg-desktop-portal cancels the pending Request the moment the
-# caller's bus connection drops. A one-shot `gdbus call` therefore dismisses the
-# interactive picker as soon as gdbus exits, so route through portal_screenshot.py,
-# which holds its bus connection open on a GLib main loop until Response arrives.
-# Stored as an exec string so the overlay's existing shlex.split + Popen dispatch
-# runs it unchanged; the helper path is resolved next to this module so it works
-# from both a dev checkout and /usr/share/juhradial.
-_PORTAL_SCREENSHOT_CMD = (
-    "python3 " + os.path.join(os.path.dirname(__file__), "portal_screenshot.py")
-)
+# Only unadorned built-in commands are adapted. Arguments, absolute paths and
+# custom scripts belong to the user and must keep their original semantics.
+# The original screenshot action is not adapted: Spectacle, Flameshot and the
+# other desktop tools stay native. Portal capture is a separate action.
+PORTAL_SCREENSHOT_MODES = {
+    "screenshot_portal_clipboard": "clipboard",
+    "screenshot_portal_save": "save",
+    "screenshot_portal_both": "both",
+}
 
 
-def resolve_screenshot_command(configured_cmd: str) -> str:
-    """Return a screenshot exec command suited to the current desktop.
+def portal_screenshot_invocation(mode: str) -> str:
+    import shlex
+    import sys
 
-    KDE keeps its configured command (spectacle). Elsewhere a command whose
-    binary is not installed is replaced, and spectacle is additionally replaced
-    on Wayland sessions (it can capture there only through KDE's own portal
-    backend, so an installed spectacle still works on X11 and is kept there):
-    COSMIC keeps cosmic-screenshot; every other portal desktop (GNOME included)
-    uses the freedesktop Screenshot portal via portal_screenshot.py, with
-    flameshot as a last resort. Any other configured command whose binary
-    exists is left untouched so a user's own choice is preserved.
-    """
-    import importlib.util
-    import shutil
+    helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "portal_screenshot.py")
+    return shlex.join([sys.executable, helper, "--output", mode])
 
-    if os.environ.get("FLATPAK_ID"):
-        return _PORTAL_SCREENSHOT_CMD
-    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
-    if "kde" in desktop or "plasma" in desktop:
+
+def resolve_portal_screenshot_command(action_id: str, configured_cmd: str) -> str:
+    """Resolve a portal screenshot action without rewriting custom commands."""
+    mode = PORTAL_SCREENSHOT_MODES.get(action_id or "")
+    if mode is None:
         return configured_cmd
-
-    wayland = os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
-    parts = configured_cmd.split()
-    base = parts[0] if parts else ""
-    mismatched = (base == "spectacle" and wayland) or (
-        base and shutil.which(base) is None
-    )
-    if not mismatched:
-        return configured_cmd
-
-    if "cosmic" in desktop and shutil.which("cosmic-screenshot"):
-        return "cosmic-screenshot"
-    # The helper needs PyGObject, not gdbus; gate on what it actually imports.
-    if importlib.util.find_spec("gi") is not None:
-        return _PORTAL_SCREENSHOT_CMD
-    if shutil.which("flameshot"):
-        return "flameshot gui"
+    token = f"juhradial-portal-screenshot --output {mode}"
+    stripped = configured_cmd.strip()
+    if stripped in ("", token) or stripped.endswith(f"portal_screenshot.py --output {mode}"):
+        return portal_screenshot_invocation(mode)
     return configured_cmd
+
+
+def resolve_file_manager_command(configured_cmd: str) -> str:
+    """Adapt built-in Files presets; preserve explicit paths/arguments/scripts."""
+    import shlex
+    import sys
+    from pathlib import Path
+
+    defaults = {"dolphin", "nautilus", "cosmic-files", "xdg-open ~"}
+    if configured_cmd.strip() not in defaults:
+        return configured_cmd
+    helper = os.path.join(os.path.dirname(__file__), "portal_open_folder.py")
+    fallback = ([configured_cmd.strip(), str(Path.home())]
+                if configured_cmd.strip() != "xdg-open ~" else [])
+    return shlex.join([sys.executable, helper] +
+                      (["--fallback", *fallback] if fallback else []))
+
+
+def resolved_default_actions():
+    """Apply desktop integration even before a config file has been created."""
+    result = []
+    for action_id, action in zip(DEFAULT_ACTION_IDS, DEFAULT_ACTIONS):
+        label, kind, command, color, icon, submenu = action
+        if kind == "exec" and action_id == "files":
+            command = resolve_file_manager_command(command)
+        elif kind == "exec" and action_id in PORTAL_SCREENSHOT_MODES:
+            command = resolve_portal_screenshot_command(action_id, command)
+        result.append((label, kind, command, color, icon, submenu))
+    return result
 
 
 # The app whose profile is active (ActiveProfileChanged); its own slices,
@@ -628,7 +631,7 @@ def load_actions_from_config():
 
             if not slices:
                 print("No radial_menu slices in config, using defaults")
-                return DEFAULT_ACTIONS
+                return resolved_default_actions()
 
             settings_constants._ = _
             settings_constants.refresh_translations(_)
@@ -642,8 +645,10 @@ def load_actions_from_config():
                 label = settings_constants.translate_radial_label(label, action_id)
                 action_type = slice_data.get("type", "exec")
                 command = slice_data.get("command", "")
-                if action_id == "screenshot" and action_type == "exec":
-                    command = resolve_screenshot_command(command)
+                if action_id == "files" and action_type == "exec":
+                    command = resolve_file_manager_command(command)
+                elif action_id in PORTAL_SCREENSHOT_MODES and action_type == "exec":
+                    command = resolve_portal_screenshot_command(action_id, command)
                 color = slice_data.get("color", "teal")
                 gtk_icon = slice_data.get("icon", "application-x-executable-symbolic")
 
@@ -691,7 +696,7 @@ def load_actions_from_config():
     except Exception as e:
         print(f"Error loading actions from config: {e}")
 
-    return DEFAULT_ACTIONS
+    return resolved_default_actions()
 
 
 # =============================================================================

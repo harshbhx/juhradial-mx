@@ -15,7 +15,7 @@ the tooltip follows a change within the signal's own latency and the overlay
 never blocks on the daemon's device lock.
 """
 
-from config_paths import CONFIG_DIR, CONFIG_FILE, PROFILES_FILE
+from config_paths import CONFIG_FILE
 
 import json
 import subprocess

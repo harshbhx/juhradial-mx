@@ -1,13 +1,19 @@
-"""Configuration paths shared by the live overlay components.
+"""XDG paths shared by overlay, legacy settings and Flow.
 
-Respect XDG_CONFIG_HOME, including Flatpak's per-application directory.
-Native installations retain the standard ~/.config fallback.
+Default locations retain existing installations. Invalid relative or empty
+XDG values are ignored, as required by the Base Directory specification.
+SPDX-License-Identifier: GPL-3.0
 """
 import os
 from pathlib import Path
 
-CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "juhradial"
+
+def xdg_home(variable, default):
+    value = os.environ.get(variable, "")
+    return Path(value) if value and Path(value).is_absolute() else Path.home() / default
+
+
+CONFIG_DIR = xdg_home("XDG_CONFIG_HOME", ".config") / "juhradial"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 PROFILES_FILE = CONFIG_DIR / "profiles.json"
-
-DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "juhradialmx"
+DATA_DIR = xdg_home("XDG_DATA_HOME", ".local/share") / "juhradialmx"

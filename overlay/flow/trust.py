@@ -12,7 +12,7 @@ is disconnected.
 The settings app writes the same file (settings-qt/bridge/backend.py).
 """
 
-from config_paths import CONFIG_DIR, CONFIG_FILE, DATA_DIR
+from config_paths import CONFIG_DIR
 
 import hashlib
 import json

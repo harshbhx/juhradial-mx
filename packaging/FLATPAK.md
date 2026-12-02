@@ -26,7 +26,8 @@ Behaviour that depends on the host compositor is unchanged: KWin scripting, GNOM
 
 There is no `flatpak-spawn` and no `org.freedesktop.Flatpak` permission, so nothing runs on the host.
 
-- Screenshots use the Screenshot portal. "Files" opens a directory chooser and hands the chosen directory to the OpenURI portal, so no home or filesystem access is granted.
+- "Files" asks the desktop file manager to open the home folder through `org.freedesktop.FileManager1.ShowFolders` (the one extra `--talk-name`, no filesystem access). The helper is shared with native installs (`overlay/portal_open_folder.py`).
+- The original Screenshot action is unchanged: it runs the tool the user configured, and inside the sandbox it shows a notification that the tool is unavailable. Three separate actions use the Screenshot portal and need no host access: Screenshot to Clipboard, Save Screenshot, and both (`overlay/portal_screenshot.py`).
 - Login startup uses the Background portal; only the portal's confirmed answer changes the switch. It is off by default in the Flatpak.
 - Volume actions send media keys through the bundled `ydotool`, lock uses the `org.freedesktop.ScreenSaver` D-Bus call, media controls use the bundled `playerctl`.
 - Custom commands run inside the sandbox. Host programs (for example `hyprctl`, a calculator or an editor) are not reachable; the preset actions for them show a notification that says so. Commands saved by an earlier setup need to be reassigned.
@@ -78,7 +79,8 @@ The portal and supervisor tests run on a private D-Bus session and need `JUH_TES
 
 ```bash
 dbus-run-session -- env JUH_TEST_PRIVATE_BUS=1 python3 tests/test_flatpak_background.py
-dbus-run-session -- env JUH_TEST_PRIVATE_BUS=1 python3 tests/test_flatpak_file_portals.py
+dbus-run-session -- env JUH_TEST_PRIVATE_BUS=1 python3 tests/test_file_manager_bus.py
+dbus-run-session -- env JUH_TEST_PRIVATE_BUS=1 python3 tests/test_screenshot_portal_bus.py
 dbus-run-session -- env JUH_TEST_PRIVATE_BUS=1 python3 tests/test_flatpak_desktop_bus.py
 dbus-run-session -- env JUH_TEST_PRIVATE_BUS=1 python3 tests/test_flatpak_lifecycle.py
 python3 tests/test_flatpak_commands.py

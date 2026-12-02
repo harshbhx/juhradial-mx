@@ -15,9 +15,11 @@ class CommandsTest(unittest.TestCase):
    with self.assertRaises(ValueError):commands.plan(command,True)
  def test_old_host_picker_actions_rejected(self):
   with self.assertRaises(ValueError):commands.plan('python3 /app/share/juhradial/settings-qt/bridge/host_applications.py launch org.example.App.desktop')
- def test_screenshot_and_files_use_portals(self):
-  self.assertTrue(commands.plan('spectacle')[-1].endswith('/portal_screenshot.py'))
+ def test_files_use_file_manager_interface(self):
   self.assertTrue(commands.plan('dolphin')[-1].endswith('/portal_open_folder.py'))
+ def test_native_screenshot_tools_are_not_substituted(self):
+  for command in ['spectacle','flameshot gui','gnome-screenshot --interactive','cosmic-screenshot']:
+   with self.assertRaises(ValueError):commands.plan(command)
  def test_volume_uses_private_input(self):
   self.assertEqual(commands.plan('pactl set-sink-mute @DEFAULT_SINK@ toggle'),['ydotool','key','113:1','113:0'])
  def test_lock_uses_scoped_session_interface(self):
@@ -27,5 +29,6 @@ class CommandsTest(unittest.TestCase):
   self.assertNotIn('--talk-name=org.freedesktop.Flatpak',text)
   self.assertNotIn('--socket=session-bus',text)
   self.assertNotIn('--filesystem=host',text)
+  self.assertIn('--talk-name=org.freedesktop.FileManager1',text)
 
 if __name__=='__main__':unittest.main()

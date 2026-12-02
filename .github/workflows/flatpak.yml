@@ -15,6 +15,9 @@ on:
       - 'packaging/python-sources.json'
       - 'packaging/desktop-tools.json'
       - 'packaging/udev/**'
+      - 'overlay/**'
+      - 'settings-qt/**'
+      - 'daemon/src/**'
       - 'daemon/Cargo.lock'
       - '.github/workflows/flatpak.yml'
   pull_request:
@@ -26,6 +29,9 @@ on:
       - 'packaging/python-sources.json'
       - 'packaging/desktop-tools.json'
       - 'packaging/udev/**'
+      - 'overlay/**'
+      - 'settings-qt/**'
+      - 'daemon/src/**'
       - 'daemon/Cargo.lock'
       - '.github/workflows/flatpak.yml'
   workflow_dispatch:
@@ -92,7 +98,7 @@ jobs:
           run 'cd /app/share/juhradial && python3 -c "
           from gi.repository import Gio, GLib
           import requests, zeroconf
-          import portal_open_folder, config_paths
+          import portal_open_folder, portal_screenshot, config_paths
           print(\"gi, requests, zeroconf, portal helpers import\")"; which playerctl wl-copy xdotool ydotool'
           echo "--- Settings app Qt report"
           run 'cd /app/share/juhradial/settings-qt && QT_QPA_PLATFORM=offscreen python3 bridge/compat.py'

@@ -62,8 +62,12 @@ finish-args:
   # Lock-screen action and media controls (playerctl).
   - --talk-name=org.freedesktop.ScreenSaver
   - --talk-name=org.mpris.MediaPlayer2.*
-  # No filesystem access, no flatpak-spawn and no org.freedesktop.Flatpak: file
-  # and screenshot actions go through the portals. KWin reads the script file
+  # Files action: ask the desktop's file manager to open a folder
+  # (org.freedesktop.FileManager1.ShowFolders). No filesystem access is granted.
+  - --talk-name=org.freedesktop.FileManager1
+  # No filesystem access, no flatpak-spawn and no org.freedesktop.Flatpak: the
+  # Files action goes through FileManager1 and the portal screenshot actions
+  # through the Screenshot portal. KWin reads the script file
   # the daemon writes from $XDG_RUNTIME_DIR/app/<id>, which Flatpak already
   # shares with the host (the launcher sets TMPDIR there).
 

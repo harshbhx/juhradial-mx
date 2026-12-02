@@ -33,7 +33,10 @@ def plan(command, shell=False):
         return ['gdbus', 'call', '--session', '--dest', 'org.freedesktop.ScreenSaver',
                 '--object-path', '/ScreenSaver', '--method', 'org.freedesktop.ScreenSaver.Lock']
     if args in (['spectacle'], ['flameshot', 'gui'], ['gnome-screenshot', '--interactive'], ['cosmic-screenshot']):
-        return [sys.executable, str(BASE / 'portal_screenshot.py')]
+        # Not substituted: the Screenshot action keeps meaning "run the configured
+        # tool". The portal captures are separate actions (Screenshot to
+        # Clipboard / Save Screenshot), so say so instead of changing behaviour.
+        raise ValueError('This screenshot tool is not available in the Flatpak. Use the Screenshot to Clipboard or Save Screenshot action instead.')
     if args in (['dolphin'], ['nautilus'], ['cosmic-files']):
         return [sys.executable, str(BASE / 'portal_open_folder.py')]
     # Shell actions keep their syntax, but run entirely inside the sandbox.

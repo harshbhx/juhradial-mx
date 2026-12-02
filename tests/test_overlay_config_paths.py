@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'overlay'))
 
@@ -29,6 +30,9 @@ class OverlayConfigTest(unittest.TestCase):
                     return slices
                 slices = save('First saved action')
                 import overlay_actions
+                self.addCleanup(patch.stopall)
+                patch.object(overlay_actions, 'CONFIG_FILE', path).start()
+                patch.object(overlay_actions, 'PROFILES_FILE', directory / 'profiles.json').start()
                 self.assertEqual(overlay_actions.load_actions_from_config()[0][0], 'First saved action')
                 save('Edited action')
                 self.assertEqual(overlay_actions.load_actions_from_config()[0][0], 'Edited action')

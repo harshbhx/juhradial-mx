@@ -9,7 +9,7 @@ Uses XWayland platform for window positioning (Wayland doesn't allow app-control
 SPDX-License-Identifier: GPL-3.0
 """
 
-from config_paths import CONFIG_DIR, CONFIG_FILE, PROFILES_FILE
+from config_paths import CONFIG_DIR, CONFIG_FILE
 
 import os
 import sys

@@ -4,7 +4,7 @@ Polls cursor position and detects when the cursor dwells at a screen
 boundary, firing a callback for cursor handoff.
 """
 
-from config_paths import CONFIG_DIR, CONFIG_FILE, DATA_DIR
+from config_paths import CONFIG_FILE
 
 import json
 import logging
