@@ -37,7 +37,7 @@ def plan(command, shell=False):
         # tool". The portal captures are separate actions (Screenshot to
         # Clipboard / Save Screenshot), so say so instead of changing behaviour.
         raise ValueError('This screenshot tool is not available in the Flatpak. Use the Screenshot to Clipboard or Save Screenshot action instead.')
-    if args in (['dolphin'], ['nautilus'], ['cosmic-files']):
+    if args in (['dolphin'], ['nautilus'], ['cosmic-files'], ['xdg-open', '~']):
         return [sys.executable, str(BASE / 'portal_open_folder.py')]
     # Shell actions keep their syntax, but run entirely inside the sandbox.
     return ['sh', '-c', command] if shell else args

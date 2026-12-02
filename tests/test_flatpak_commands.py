@@ -17,6 +17,7 @@ class CommandsTest(unittest.TestCase):
   with self.assertRaises(ValueError):commands.plan('python3 /app/share/juhradial/settings-qt/bridge/host_applications.py launch org.example.App.desktop')
  def test_files_use_file_manager_interface(self):
   self.assertTrue(commands.plan('dolphin')[-1].endswith('/portal_open_folder.py'))
+  self.assertTrue(commands.plan('xdg-open ~')[-1].endswith('/portal_open_folder.py'))
  def test_native_screenshot_tools_are_not_substituted(self):
   for command in ['spectacle','flameshot gui','gnome-screenshot --interactive','cosmic-screenshot']:
    with self.assertRaises(ValueError):commands.plan(command)
