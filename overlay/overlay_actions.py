@@ -549,8 +549,10 @@ def resolve_screenshot_command(configured_cmd: str) -> str:
     import importlib.util
     import shutil
 
+    # Flatpak must not swap Spectacle or another saved tool for the Screenshot
+    # portal. juhradial-run-command reports when that host program cannot run.
     if os.environ.get("FLATPAK_ID"):
-        return _PORTAL_SCREENSHOT_CMD
+        return configured_cmd
     desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
     if "kde" in desktop or "plasma" in desktop:
         return configured_cmd

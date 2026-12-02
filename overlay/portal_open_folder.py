@@ -1,76 +1,89 @@
 #!/usr/bin/env python3
-"""Choose a folder and open it with the desktop, using portals only."""
+"""Open a folder in the desktop file manager, never in a folder picker.
+
+The historical helper name also provides a shared entry point for packaging.
+FileManager1 is a freedesktop interface, not an XDG portal. It interprets URIs
+in the file manager's filesystem namespace; callers must supply host paths.
+SPDX-License-Identifier: GPL-3.0
+"""
+import argparse
 import os
-import secrets
+from pathlib import Path
+import subprocess
 import sys
-from urllib.parse import unquote, urlparse
-from gi.repository import Gio, GLib
 
-NAME = 'org.freedesktop.portal.Desktop'
-PATH = '/org/freedesktop/portal/desktop'
+try:
+    from gi.repository import Gio, GLib
+except ImportError:
+    Gio = GLib = None
+
+NAME = "org.freedesktop.FileManager1"
+PATH = "/org/freedesktop/FileManager1"
+UNAVAILABLE = {
+    "org.freedesktop.DBus.Error.ServiceUnknown",
+    "org.freedesktop.DBus.Error.NameHasNoOwner",
+    "org.freedesktop.DBus.Error.UnknownMethod",
+    "org.freedesktop.DBus.Error.UnknownInterface",
+    "org.freedesktop.DBus.Error.NotSupported",
+}
 
 
-def request(bus, interface, method, parameters, fds=None):
-    token = parameters.unpack()[-1]['handle_token']
-    sender = bus.get_unique_name()[1:].replace(':', '').replace('.', '_')
-    path = f'/org/freedesktop/portal/desktop/request/{sender}/{token}'
-    loop = GLib.MainLoop()
-    result = []
-    def response(_bus, _sender, _path, _iface, _signal, params):
-        result.append(params.unpack())
-        loop.quit()
-    subscription = bus.signal_subscribe(NAME, 'org.freedesktop.portal.Request', 'Response', path,
-                                       None, Gio.DBusSignalFlags.NONE, response)
-    timer = GLib.timeout_add_seconds(120, lambda: (loop.quit(), False)[1])
+def sandboxed():
+    return bool(os.environ.get("FLATPAK_ID") or Path("/.flatpak-info").exists()
+                or os.environ.get("SNAP"))
+
+
+def show_folder(uri):
+    """Return 0 on success, 3 if unavailable, 1 for denial/other failure."""
+    if Gio is None:
+        return 3
     try:
-        if fds is None:
-            bus.call_sync(NAME, PATH, interface, method, parameters, None, 0, 5000, None)
-        else:
-            bus.call_with_unix_fd_list_sync(NAME, PATH, interface, method, parameters,
-                                           None, 0, 5000, fds, None)
-        if not result:
-            loop.run()
-        if not result:
-            raise TimeoutError('Desktop portal did not respond')
-        return result[0]
-    finally:
-        bus.signal_unsubscribe(subscription)
-        context = GLib.MainContext.default()
-        if context.find_source_by_id(timer):
-            GLib.source_remove(timer)
-
-
-def options(**values):
-    return {'handle_token': GLib.Variant('s', 'juh' + secrets.token_hex(8)), **values}
-
-
-def main():
-    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-    status, result = request(bus, 'org.freedesktop.portal.FileChooser', 'OpenFile',
-        GLib.Variant('(ssa{sv})', ('', 'Open a folder', options(directory=GLib.Variant('b', True)))))
-    if status == 1:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    except GLib.Error as exc:
+        print(f"file manager: session bus unavailable: {exc}", file=sys.stderr)
+        return 3
+    try:
+        bus.call_sync(NAME, PATH, NAME, "ShowFolders",
+                      GLib.Variant("(ass)", ([uri], os.environ.get("DESKTOP_STARTUP_ID", ""))),
+                      GLib.VariantType.new("()"), Gio.DBusCallFlags.NONE, 5000, None)
         return 0
-    if status != 0 or not result.get('uris'):
-        raise ValueError('Folder selection failed')
-    uri = urlparse(result['uris'][0])
-    if uri.scheme != 'file' or uri.netloc not in ('', 'localhost'):
-        raise ValueError('The portal did not return a local folder')
-    fd = os.open(unquote(uri.path), os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        fds = Gio.UnixFDList.new()
-        index = fds.append(fd)
-        status, _ = request(bus, 'org.freedesktop.portal.OpenURI', 'OpenFile',
-            GLib.Variant('(sha{sv})', ('', index, options())), fds)
-        if status not in (0, 1):
-            raise ValueError('The desktop could not open the folder')
-    finally:
-        os.close(fd)
-    return 0
+    except GLib.Error as exc:
+        print(f"file manager: ShowFolders failed: {exc}", file=sys.stderr)
+        return 3 if Gio.DBusError.get_remote_error(exc) in UNAVAILABLE else 1
 
 
-if __name__ == '__main__':
-    try:
-        sys.exit(main())
-    except (OSError, ValueError, TimeoutError, GLib.Error) as error:
-        print('Open folder failed:', error, file=sys.stderr)
-        sys.exit(1)
+def open_folder(folder, fallback=()):
+    # Do not stat/resolve: a host folder may not be visible in a sandbox, and
+    # resolving sandbox symlinks can change the meaning of a host-side URI.
+    path = Path(folder).expanduser().absolute()
+    uri = path.as_uri()
+    result = show_folder(uri)
+    if result != 3:
+        return result
+    if sandboxed():
+        print("file manager: desktop interface unavailable in this sandbox", file=sys.stderr)
+        return 1
+    # xdg-open honors the native desktop's default directory handler. Explicit
+    # argv avoids shell interpretation of spaces, quotes and metacharacters.
+    for command in (["xdg-open", str(path)], list(fallback)):
+        if not command:
+            continue
+        try:
+            if subprocess.run(command, check=False).returncode == 0:
+                return 0
+        except OSError:
+            pass
+    print("file manager: no supported folder opener is available", file=sys.stderr)
+    return 1
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", nargs="?", default=str(Path.home()))
+    parser.add_argument("--fallback", nargs=argparse.REMAINDER, default=[])
+    args = parser.parse_args(argv)
+    return open_folder(args.folder, args.fallback)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
